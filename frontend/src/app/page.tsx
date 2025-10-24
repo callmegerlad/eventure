@@ -1,24 +1,12 @@
 "use client";
-import SVG from "@/components/SVG";
-import { fetchData } from "@/lib/api";
-import Footer from "@/components/Footer";
-import Header from "@/components/Header";
+import { useEffect, useState } from "react";
+import { EventApiResponse } from "@/app/page";
+import { convertDates } from "@/lib/dateRange";
 import { Loader } from "@/components/ui/Loader";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { CardStack } from "@/components/CardStack";
-import { useCallback, useState } from "react";
 
-export type EventApiResponse = {
-  id: number;
-  title: string;
-  description: string;
-  tags: string[];
-  venue: string;
-  dates: string; // comma-separated string from backend
-  media: { id: number; url: string; alt_text: string }[];
-};
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
 
-export type Card = {
+type Card = {
   id: number;
   title: string;
   description: string;
@@ -28,181 +16,185 @@ export type Card = {
   media: string[];
 };
 
-// fetch a page from the backend (pageParam is the page number)
-async function fetchEventsPage({
-  pageParam = 1,
-}): Promise<{ cards: Card[]; nextPage?: number; raw: any }> {
-  const res = await fetchData<{ results: EventApiResponse[]; next?: string }>(
-    `/events/?page=${pageParam}`
-  );
-  if (!res.ok) {
-    throw new Error(res.error?.detail || `HTTP ${res.status}`);
-  }
+export default function Timeline() {
+  const [cards, setCards] = useState<Card[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  const cards = (res.data!.results || []).map((event) => ({
-    id: event.id,
-    title: event.title,
-    description: event.description,
-    tags: event.tags,
-    venue: event.venue,
-    dates: event.dates ? event.dates.split(",").filter(Boolean) : [],
-    media: (event.media || []).map((m) => (m ? m.url : "")),
-  }));
+  // Helper: determine event status
+  const getStatus = (dates: string[]) => {
+    const now = new Date();
+    const start = new Date(dates[0]);
+    const end = new Date(dates[dates.length - 1]);
 
-  const nextPage = res.data!.next ? pageParam + 1 : undefined;
-  return { cards, nextPage, raw: res.data };
-}
+    if (now < start) return "Upcoming";
+    if (now > end) return "Past";
+    return "Ongoing";
+  };
 
-export default function Home() {
-  const [exhausted, setExhausted] = useState(false);
+  useEffect(() => {
+    async function fetchEvents() {
+      try {
+        const res = await fetch(`${API_BASE_URL}/events/`, {
+          next: { revalidate: 60 },
+        });
+        const data = await res.json();
 
-  const {
-    data,
-    isLoading,
-    isError,
-    error,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    refetch,
-  } = useInfiniteQuery<Card[], Error>({
-    queryKey: ["events"],
-    queryFn: fetchEventsPage,
-    getNextPageParam: (lastPage) => lastPage.nextPage, // undefined = no more pages
-    staleTime: 60_000,
-    retry: 1,
-    refetchOnWindowFocus: true,
-  });
+        // Convert backend data to frontend format
+        const formatted: Card[] = data.results.map((event: EventApiResponse) => ({
+          id: event.id,
+          title: event.title,
+          description: event.description,
+          tags: event.tags,
+          venue: event.venue,
+          dates: event.dates.split(",").filter(Boolean),
+          media: event.media.map((m) => m.url),
+        }));
 
-  // flatten the pages into one array
-  const cards = data?.pages.flatMap((p) => p.cards) ?? [];
+        // Sort events chronologically (earliest first)
+        formatted.sort(
+          (a, b) =>
+            new Date(a.dates[0]).getTime() - new Date(b.dates[0]).getTime()
+        );
 
-  // When CardStack reports empty:
-  const handleCardStackEmpty = useCallback(() => {
-    // If there are more pages, fetch next page automatically
-    if (hasNextPage && !isFetchingNextPage) {
-      fetchNextPage().catch((e) => {
-        console.error("Failed to fetch next page:", e);
-      });
-    } else {
-      // no more pages: show exhausted message
-      setExhausted(true);
+        setCards(formatted);
+      } catch (err) {
+        console.error("Failed to fetch events:", err);
+      } finally {
+        setLoading(false);
+      }
     }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+    fetchEvents();
+  }, []);
+
+  // Render
   return (
-    <main
-      id="feed"
-      className="grid lg:grid-cols-12 not-lg:grid-rows-12 min-h-dvh"
-    >
-      <div className="lg:col-span-3 not-lg:row-span-1">
-        <Header />
-      </div>
-      <div className="lg:col-span-6 not-lg:row-span-10 text-center self-center block h-full">
-        <div className="h-full w-full flex items-center justify-center not-lg:overflow-x-clip">
-          {isLoading ? (
-            <div className="h-full flex justify-center items-center">
-              <Loader />
-            </div>
-          ) : isError ? (
-            <div className="text-destructive p-4">
-              Failed to load events: {(error as Error)?.message}
-              <div className="mt-2">
-                <button
-                  onClick={() => refetch()}
-                  className="px-3 py-1 rounded bg-accent text-white"
-                >
-                  Retry
-                </button>
-              </div>
-            </div>
-          ) : exhausted ? (
-            <div className="px-8">
-              <div className="mx-auto h-24 w-24 mb-6">
-                <SVG icon={"home"} className={"stroke-neutral-500"} />
-              </div>
-              <h3 className="mb-2 text-lg font-semibold">
-                You have swiped through all events.
-              </h3>
-              <p className="mb-6 text-md max-w-md opacity-50">
-                Check back again later for new events!
-              </p>
-            </div>
-          ) : (
-            // pass onEmpty handler so CardStack tells us when it's depleted
-            <CardStack items={cards} onEmpty={handleCardStackEmpty} />
-          )}
+    <div className="px-4 text-left">
+      {loading ? (
+        <div className="h-full flex justify-center items-center">
+          <Loader />
         </div>
-      </div>
-      <div className="lg:col-span-3 not-lg:row-span-1">
-        {/* Footer only visible on mobile */}
-        <div className="lg:hidden w-full h-full">
-          <Footer />
-        </div>
-      </div>
-    </main>
+      ) : (
+        <ol className="relative border-s border-gray-200 dark:border-gray-700">
+          {cards.map((card, index) => {
+            const status = getStatus(card.dates);
+            const sameDateAsPrev =
+              index > 0 && cards[index - 1].dates[0] === card.dates[0];
+            return (
+              <Card
+                key={card.id}
+                {...card}
+                status={status}
+                sameDate={sameDateAsPrev}
+              />
+            );
+          })}
+        </ol>
+      )}
+    </div>
   );
 }
 
-// Dummy data for testing only
-export const CARDS = [
-  {
-    id: 0,
-    title: "Halloween Horror Nights 13",
-    description:
-      "This year’s Halloween special unfolds in three thrilling chapters, each more terrifying and unforgettable than the last. Dare to see if you survive the night!",
-    tags: [
-      "entertainment",
-      "seasonal",
-      "halloween",
-      "social",
-      "horror",
-      "in_person",
-      "outdoor",
-    ],
-    venue: "Universal Studios Singapore, Sentosa Gateway",
-    dates: [
-      "2025-10-09",
-      "2025-10-10",
-      "2025-10-11",
-      "2025-10-16",
-      "2025-10-17",
-      "2025-10-18",
-      "2025-10-19",
-      "2025-10-23",
-      "2025-10-24",
-      "2025-10-25",
-      "2025-10-26",
-      "2025-10-30",
-      "2025-10-31",
-      "2025-11-01",
-    ],
-    media: [
-      "https://media.universalparksusa.com/wp-content/uploads/2025/08/Chainsaw-Man-The-Chaos-key-art-HHN-at-USH-2025.jpg",
-    ],
-  },
-  {
-    id: 1,
-    title: "BLACKPINK World Tour, Singapore",
-    description:
-      "Global icons BLACKPINK announced the highly anticipated Asia leg of their WORLD TOUR <DEADLINE>, set to launch this fall. Promoted by Live Nation, the newly added dates kick off Saturday, October 18 in Kaohsiung at Kaohsiung National Stadium and include multi-night runs in Bangkok, Jakarta, Manila, and Singapore, before concluding with back-to-back shows at Kai Tak Stadium in Hong Kong in January 2026.\n\nThe Asia leg follows BLACKPINK’s stadium tour across North America, Europe, and the UK this summer. The WORLD TOUR <DEADLINE> marks the group’s first headline trek since their historic Born Pink World Tour (2022–2023), which became the highest-grossing tour by a girl group and drew over 1.8 million fans worldwide. With their powerful live shows and record-breaking milestones, BLACKPINK continues to redefine what global success looks like in pop. The group also remains the most-subscribed artist on YouTube, with over 98.8 million subscribers.",
-    tags: ["concert", "entertainment", "social", "in_person", "indoor"],
-    venue: "National Stadium",
-    dates: ["2025-11-29", "2025-11-30"],
-    media: [
-      "https://res.klook.com/image/upload/v1749625194/dbdfb6buwsnxhvernffx.jpg",
-    ],
-  },
-  {
-    id: 2,
-    title: "The Christmas Atelier 2025",
-    description:
-      "Step into Singapore’s favourite holiday market - The Christmas Atelier, curated by The Atelier & Co. This highly anticipated annual event brings together over 100 artisanal brands, offering the finest in fashion, beauty, lifestyle, home, and gourmet delights. Prepare for a day of exquisite shopping, immersive experiences, and festive photo opportunities, all set within a magical Christmas wonderland brought to life by The Floral Atelier’s signature large-scale styling artistry.\n\nThis year’s decorative theme for The Christmas Atelier is Candy Emporium. Asia Square will be transformed into a whimsical wonderland filled with vibrant colours, decadent treats, and irresistible holiday charm. The Christmas Atelier is more than a fair - it’s the ultimate celebration of the art of giving. Whether you’re looking for the perfect gift, an afternoon of festive indulgence, or simply to immerse yourself in the season’s magic, this is the event to mark on your calendar.\n\nDon’t miss the chance to experience Singapore’s most anticipated holiday market. Join us at The Christmas Atelier and make this festive season truly unforgettable. 🎄🛍️🎁✨",
-    tags: ["market", "seasonal", "festive", "christmas", "in_person", "indoor"],
-    venue: "The Cube, Asia Square",
-    dates: ["2025-11-27", "2025-11-28", "2025-11-29", "2025-11-30"],
-    media: [
-      "https://res.klook.com/image/upload/TCA_KV_for_Klook_Splash_Ad_-_800x1066_jsusdw.webp",
-    ],
-  },
-];
+// ------------------- Card Component -------------------
+
+const Card = ({
+  id,
+  title,
+  description,
+  tags,
+  venue,
+  dates,
+  media,
+  status,
+  sameDate,
+}: {
+  id: number;
+  title: string;
+  description: string;
+  tags: string[];
+  venue: string;
+  dates: string[];
+  media: string[];
+  status: string;
+  sameDate: boolean;
+}) => {
+  return (
+    <li
+      className={`ms-2 px-4 flex flex-col justify-between ${
+        sameDate ? "mb-4" : "mb-12"
+      }`}
+    >
+      <div className="absolute w-3 h-3 bg-gray-200 rounded-full -start-1.5 border border-white dark:border-gray-900 dark:bg-gray-700"></div>
+
+      {/* Date */}
+      <time className="my-1 pb-4 font-semibold leading-none -mt-0.5">
+        {convertDates([dates[0]], { shortMonth: true })
+          .split(" ")
+          .slice(0, 2)
+          .join(" ")}
+      </time>
+
+      {/* Card Body */}
+      <div className="p-4 rounded-3xl border border-neutral-200 dark:border-white/[0.1]">
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white">
+          {title}
+        </h3>
+
+        {/* Status */}
+        <p
+          className={`text-sm font-medium mb-1 ${
+            status === "Upcoming"
+              ? "text-green-600"
+              : status === "Ongoing"
+              ? "text-yellow-600"
+              : "text-gray-500"
+          }`}
+        >
+          {status}
+        </p>
+
+        <p className="mb-2 text-sm text-gray-500 italic">📍 {venue}</p>
+
+        <p className="mb-4 text-base font-normal text-gray-500 dark:text-gray-400">
+          {description}
+        </p>
+
+        {/* Tags */}
+        <div className="flex flex-wrap gap-2 mb-3">
+          {tags.map((tag, i) => (
+            <span
+              key={i}
+              className="text-xs bg-gray-100 dark:bg-gray-700 px-2 py-1 rounded-lg"
+            >
+              #{tag}
+            </span>
+          ))}
+        </div>
+
+        {/* Button */}
+        <a
+          href="#"
+          className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-900 bg-white border border-gray-200 rounded-lg hover:bg-gray-100 hover:text-blue-700 focus:z-10 focus:ring-4 focus:outline-none focus:ring-gray-100 focus:text-blue-700 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-600 dark:hover:text-white dark:hover:bg-gray-700 dark:focus:ring-gray-700"
+        >
+          Read more{" "}
+          <svg
+            className="w-3 h-3 ms-2 rtl:rotate-180"
+            aria-hidden="true"
+            xmlns="http://www.w3.org/2000/svg"
+            fill="none"
+            viewBox="0 0 14 10"
+          >
+            <path
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="2"
+              d="M1 5h12m0 0L9 1m4 4L9 9"
+            />
+          </svg>
+        </a>
+      </div>
+    </li>
+  );
+};
+
