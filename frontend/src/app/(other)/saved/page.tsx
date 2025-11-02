@@ -1,4 +1,5 @@
 "use client";
+
 import Image from "next/image";
 import SVG from "@/components/SVG";
 import { useApi } from "@/lib/apiAuth";
@@ -20,7 +21,8 @@ import {
   isDateInCurrentYear,
   parseOccurrenceTimestamp,
 } from "@/lib/utils";
-
+import Calendar from "react-calendar";
+import "react-calendar/dist/Calendar.css";
 
 // helper function to determine event status for a single occurrence date
 const getStatusForOccurrence = (occurrenceDate: string) => {
@@ -64,11 +66,9 @@ async function fetchEvents(
 
       const media = (ev.media || []).map((m: any) => (m ? m.url : ""));
 
-      // for each date, push one occurrence object
       for (let i = 0; i < dates.length; i++) {
         const occurrenceDate = dates[i];
         const occurrenceTime = times[i];
-
         list.push({
           saved_event_id: ev.saved_event_id,
           is_removed: false,
@@ -133,14 +133,12 @@ export default function Timeline() {
       return res.data;
     },
     onMutate: async ({ savedEventId, isRemoved }) => {
-      // cancel any outgoing refetches to not overwrite our update
       await queryClient.cancelQueries({ queryKey: ["saved_events"] });
       const previous = queryClient.getQueryData<SavedEventOccurrence[]>([
         "saved_events",
       ]);
 
       if (previous) {
-        // update all occurrences for that savedEventId
         const next = previous.map((item) =>
           item.saved_event_id === savedEventId
             ? { ...item, is_removed: isRemoved }
@@ -151,11 +149,9 @@ export default function Timeline() {
           next
         );
       }
-
       return { previous };
     },
     onError: (_err, _variables, context: any) => {
-      // rollback to previous on error
       if (context?.previous) {
         queryClient.setQueryData<SavedEventOccurrence[]>(
           ["saved_events"],
@@ -164,32 +160,21 @@ export default function Timeline() {
       }
     },
     onSettled: () => {
-      // uncomment this if we want to remove from list and forego the undo feature
-      // queryClient.invalidateQueries({ queryKey: ["saved_events"] });
       queryClient.invalidateQueries({ queryKey: ["event_feed", userId] });
     },
   });
 
-  // sort occurrences chronologically (ascending)
+  // sort occurrences chronologically
   const sorted = useMemo(() => {
     return [...(occurrences ?? [])].sort((a, b) => {
-      const ta = parseOccurrenceTimestamp(
-        a.occurrenceDate,
-        (a as any).occurrenceTime
-      );
-      const tb = parseOccurrenceTimestamp(
-        b.occurrenceDate,
-        (b as any).occurrenceTime
-      );
+      const ta = parseOccurrenceTimestamp(a.occurrenceDate, a.occurrenceTime);
+      const tb = parseOccurrenceTimestamp(b.occurrenceDate, b.occurrenceTime);
       return ta - tb;
     });
   }, [occurrences]);
 
-  // Filters
   const FILTER_KEYS = ["upcoming", "ongoing", "past"] as const;
   type FilterKey = (typeof FILTER_KEYS)[number];
-
-  // sets the default status filters
   const defaultFilters: FilterKey[] = ["upcoming", "ongoing"];
   const [selectedFilters, setSelectedFilters] =
     useState<FilterKey[]>(defaultFilters);
@@ -200,21 +185,70 @@ export default function Timeline() {
     );
   };
 
+  const selectAllFilters = () => setSelectedFilters([...FILTER_KEYS]);
+
+  // 🌟 Calendar state
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const handleDateChange = (value: Date) => {
+    setSelectedDate(value);
+  };
+
+  // filter by status + calendar date
   const filtered = useMemo(() => {
-    // if no filters selected, return empty (or you may choose to return all)
     if (!selectedFilters || selectedFilters.length === 0) return [];
-    return sorted.filter((occ) =>
+
+    const baseFiltered = sorted.filter((occ) =>
       selectedFilters.includes(
         getStatusForOccurrence(occ.occurrenceDate) as FilterKey
       )
     );
-  }, [sorted, selectedFilters]);
 
-  const selectAllFilters = () => setSelectedFilters([...FILTER_KEYS]);
-  // const clearAllFilters = () => setSelectedFilters([]);
+    if (!selectedDate) return baseFiltered;
+    const target = selectedDate.toDateString();
+
+    return baseFiltered.filter(
+      (occ) => new Date(occ.occurrenceDate).toDateString() === target
+    );
+  }, [sorted, selectedFilters, selectedDate]);
+
+  // collect all event dates for calendar marking
+  const eventDates = useMemo(
+    () =>
+      occurrences?.map((occ) =>
+        new Date(occ.occurrenceDate).toDateString()
+      ) || [],
+    [occurrences]
+  );
 
   return (
     <div className="px-4 text-left h-full grid grid-rows-[auto_1fr] relative">
+      {/* 🌸 Calendar Section */}
+      <div className="w-full flex justify-center mb-8">
+        <div className="rounded-2xl border border-neutral-200 dark:border-neutral-700 p-4 bg-background shadow-sm">
+          <Calendar
+            onChange={handleDateChange}
+            value={selectedDate}
+            tileContent={({ date }) => {
+              // add a dot below dates with events
+              const hasEvent = eventDates.includes(date.toDateString());
+              return hasEvent ? (
+                <div className="flex justify-center mt-1">
+                  <div className="h-1.5 w-1.5 rounded-full bg-accent"></div>
+                </div>
+              ) : null;
+            }}
+          />
+          {selectedDate && (
+            <button
+              onClick={() => setSelectedDate(null)}
+              className="mt-3 text-sm underline text-accent"
+            >
+              Clear date filter
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Filter Bar */}
       <div className="flex self-start w-full items-center gap-3 flex-wrap mb-8">
         {FILTER_KEYS.map((key) => {
@@ -226,13 +260,6 @@ export default function Timeline() {
               key={key}
               type="button"
               onClick={() => toggleFilter(key)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  toggleFilter(key);
-                }
-              }}
-              aria-pressed={active}
               className={`rounded-full px-4 py-1.5 w-fit text-sm font-semibold transition-all border ${
                 active ? `${theme.btnActive}` : `${theme.btnInactive}`
               }`}
@@ -249,6 +276,7 @@ export default function Timeline() {
           ALL
         </button>
       </div>
+
       {isLoading || isFetching ? (
         <div className="h-full flex justify-center items-center">
           <Loader />
@@ -268,8 +296,7 @@ export default function Timeline() {
             You haven't saved any events yet.
           </h3>
           <p className="mb-6 text-md max-w-md opacity-50">
-            Start saving events you love to keep track of them and revisit
-            later!
+            Start saving events you love to keep track of them and revisit later!
           </p>
         </div>
       ) : filtered.length === 0 ? (
@@ -281,16 +308,18 @@ export default function Timeline() {
             No saved events matched your filters.
           </h3>
           <p className="mb-6 text-md max-w-md opacity-50">
-            Reset your filters back to default and try again!
+            Reset your filters or clear the calendar selection and try again!
           </p>
-
           <div className="flex gap-2 w-full">
             <button
               type="button"
-              onClick={() => setSelectedFilters(defaultFilters)}
+              onClick={() => {
+                setSelectedFilters(defaultFilters);
+                setSelectedDate(null);
+              }}
               className="group/btn relative block uppercase py-2 w-full rounded-md bg-accent font-medium text-white duration-150 hover:opacity-75 selection:opacity-75 active:opacity-75 shadow-[0px_1px_0px_0px_#ffffff40_inset,0px_-1px_0px_0px_#ffffff40_inset] dark:shadow-[0px_1px_0px_0px_#27272a_inset,0px_-1px_0px_0px_#27272a_inset]"
             >
-              <span>Reset to defaults</span>
+              <span>Reset Filters</span>
             </button>
           </div>
         </div>
@@ -364,12 +393,10 @@ const Card = memo(
       media,
       occurrenceDate,
       occurrenceTime,
-      originalDates,
       is_removed,
     } = occurrence;
 
     let eventDate: string = formatDate(occurrenceDate);
-
     if (eventDate !== "today" && eventDate !== "tomorrow") {
       eventDate = isDateInCurrentYear(occurrenceDate)
         ? convertDates([occurrenceDate], { shortMonth: true })
@@ -451,7 +478,6 @@ const Card = memo(
           <h3 className="lg:text-2xl not-lg:text-lg font-semibold text-gray-900 dark:text-white mb-2 line-clamp-2">
             {title}
           </h3>
-
           <p className="lg:text-md not-lg:text-sm text-foreground/75 line-clamp-1">
             📍 <a className="italic">{venue}</a>
           </p>
@@ -468,11 +494,12 @@ const Card = memo(
               ))}
             </div>
           ) : null}
+
           {occurrence.ticket_url ? (
             <a
               href={occurrence.ticket_url}
               target="_blank"
-              className="block text-center border border-neutral-200 dark:border-neutral-700 bg:transparent hover:bg-neutral-200 active:bg-neutral-200 
+              className="block text-center border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-200 active:bg-neutral-200 
               dark:hover:bg-neutral-700 dark:active:bg-neutral-700 transition-all rounded-lg py-3 mt-4 font-light"
             >
               <div className="flex items-center justify-center gap-2">
@@ -487,5 +514,8 @@ const Card = memo(
         </div>
       </li>
     );
+  }
+);
+
   }
 );
