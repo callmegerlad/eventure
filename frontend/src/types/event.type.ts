@@ -17,8 +17,9 @@ export type Event = {
 export type EventDetailsProps = {
   open: boolean;
   setOpen: Dispatch<SetStateAction<boolean>>;
+  onTriggerSave?: () => void;
   children?: ReactNode;
-  event?: {
+  event: {
     id?: number;
     title?: string;
     description?: string;
@@ -54,11 +55,13 @@ export type EventFeedPage = {
 
 export type SavedEvent = Event & {
   saved_event_id: number;
+  reminder_at: string | null;
   is_removed: boolean;
 };
 
 export type SavedEventDetailsApiResponse = EventApiResponse & {
   saved_event_id: number;
+  saved_event_reminder_at: string | null;
 };
 
 export type SavedEventOccurrence = SavedEvent & {
