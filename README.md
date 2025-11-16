@@ -18,8 +18,8 @@
 <p align="center">
 <a href="#introduction">Introduction</a> &nbsp;&bull;&nbsp;
 <a href="#project-structure">Project Structure</a> &nbsp;&bull;&nbsp;
-<a href="#system-overview">System Overview</a> &nbsp;&bull;&nbsp;
 <a href="#team-members">Team Members</a> &nbsp;&bull;&nbsp;
+<a href="#system-overview">System Overview</a> &nbsp;&bull;&nbsp;
 <a href="#getting-started">Getting Started</a>
 </p>
 </div>
